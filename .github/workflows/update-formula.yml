@@ -1,0 +1,85 @@
+name: Update Homebrew Formula
+
+on:
+  repository_dispatch:
+    types: [release-published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to update to (e.g., v1.0.0)'
+        required: true
+        type: string
+
+jobs:
+  update-formula:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: Set version
+      id: version
+      run: |
+        if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+          echo "version=${{ github.event.client_payload.version }}" >> $GITHUB_OUTPUT
+        else
+          echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+        fi
+        
+    - name: Download and calculate checksums
+      id: checksums
+      run: |
+        VERSION="${{ steps.version.outputs.version }}"
+        BASE_URL="https://github.com/crimsonknight/amber_cli/releases/download/${VERSION}"
+        
+        # Download binaries and calculate SHA256
+        for platform in "darwin-arm64" "linux-x86_64"; do
+          wget "${BASE_URL}/amber-cli-${platform}.tar.gz" -O "amber-cli-${platform}.tar.gz"
+          sha256=$(sha256sum "amber-cli-${platform}.tar.gz" | cut -d' ' -f1)
+          echo "${platform//-/_}_sha256=${sha256}" >> $GITHUB_OUTPUT
+          rm "amber-cli-${platform}.tar.gz"
+        done
+    
+    - name: Update formula
+      run: |
+        VERSION="${{ steps.version.outputs.version }}"
+        DARWIN_ARM64_SHA="${{ steps.checksums.outputs.darwin_arm64_sha256 }}"
+        LINUX_X86_64_SHA="${{ steps.checksums.outputs.linux_x86_64_sha256 }}"
+        
+        # Update the formula file
+        sed -i "s/version \".*\"/version \"${VERSION#v}\"/" Formula/amber-cli.rb
+        sed -i "s|releases/download/v[^/]*/|releases/download/${VERSION}/|g" Formula/amber-cli.rb
+        sed -i "s/YOUR_ARM64_SHA256_HASH_HERE/${DARWIN_ARM64_SHA}/" Formula/amber-cli.rb
+        sed -i "s/LINUX_SHA256_HASH_HERE/${LINUX_X86_64_SHA}/" Formula/amber-cli.rb
+    
+    - name: Commit and push changes
+      run: |
+        VERSION="${{ steps.version.outputs.version }}"
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        git add Formula/amber-cli.rb
+        git commit -m "Update amber-cli to ${VERSION}"
+        git push
+    
+    - name: Create pull request
+      if: github.event_name == 'workflow_dispatch'
+      uses: peter-evans/create-pull-request@v5
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+        commit-message: Update amber-cli to ${{ steps.version.outputs.version }}
+        title: Update amber-cli to ${{ steps.version.outputs.version }}
+        body: |
+          Automated update of amber-cli formula to version ${{ steps.version.outputs.version }}
+          
+          - Updated version to ${{ steps.version.outputs.version }}
+          - Updated download URLs
+          - Updated SHA256 checksums for ARM64 macOS and x86_64 Linux
+          
+          **Platform Support:**
+          - macOS: Apple Silicon (ARM64) only
+          - Linux: x86_64
+        branch: update-${{ steps.version.outputs.version }}
+        delete-branch: true
