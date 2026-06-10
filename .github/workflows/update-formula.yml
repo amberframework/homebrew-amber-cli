@@ -1,25 +1,28 @@
 name: Update Homebrew Formula
 
+permissions:
+  contents: write
+
 on:
   repository_dispatch:
     types: [release-published]
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to update to (e.g., v1.0.0)'
+        description: 'Version to update to (e.g., v2.0.1)'
         required: true
         type: string
 
 jobs:
   update-formula:
     runs-on: ubuntu-latest
-    
+
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
-    
+
     - name: Set version
       id: version
       run: |
@@ -28,58 +31,97 @@ jobs:
         else
           echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
         fi
-        
-    - name: Download and calculate checksums
+
+    - name: Download and validate checksums
       id: checksums
       run: |
         VERSION="${{ steps.version.outputs.version }}"
-        BASE_URL="https://github.com/crimsonknight/amber_cli/releases/download/${VERSION}"
-        
-        # Download binaries and calculate SHA256
-        for platform in "darwin-arm64" "linux-x86_64"; do
-          wget "${BASE_URL}/amber-cli-${platform}.tar.gz" -O "amber-cli-${platform}.tar.gz"
-          sha256=$(sha256sum "amber-cli-${platform}.tar.gz" | cut -d' ' -f1)
-          echo "${platform//-/_}_sha256=${sha256}" >> $GITHUB_OUTPUT
-          rm "amber-cli-${platform}.tar.gz"
-        done
-    
+        # Normalise: ensure version has leading 'v' for the download URL
+        [[ "${VERSION}" == v* ]] || VERSION="v${VERSION}"
+        BASE_URL="https://github.com/amberframework/amber_cli/releases/download/${VERSION}"
+
+        # -f makes curl exit non-zero on HTTP 4xx/5xx — prevents capturing "Not Found"
+        curl -fsSL "${BASE_URL}/amber_cli-darwin-arm64.tar.gz.sha256" -o darwin.sha256 || {
+          echo "ERROR: failed to download darwin sha256 for ${VERSION}" >&2; exit 1
+        }
+        curl -fsSL "${BASE_URL}/amber_cli-linux-x86_64.tar.gz.sha256" -o linux.sha256 || {
+          echo "ERROR: failed to download linux sha256 for ${VERSION}" >&2; exit 1
+        }
+
+        DARWIN_SHA="$(cut -d' ' -f1 < darwin.sha256)"
+        LINUX_SHA="$(cut -d' ' -f1 < linux.sha256)"
+
+        # Validate: must be exactly 64 lowercase hex characters
+        if ! echo "${DARWIN_SHA}" | grep -qE '^[0-9a-f]{64}$'; then
+          echo "ERROR: darwin sha256 is not a valid 64-char hex string: '${DARWIN_SHA}'" >&2
+          exit 1
+        fi
+        if ! echo "${LINUX_SHA}" | grep -qE '^[0-9a-f]{64}$'; then
+          echo "ERROR: linux sha256 is not a valid 64-char hex string: '${LINUX_SHA}'" >&2
+          exit 1
+        fi
+
+        echo "darwin_sha256=${DARWIN_SHA}" >> $GITHUB_OUTPUT
+        echo "linux_sha256=${LINUX_SHA}" >> $GITHUB_OUTPUT
+
     - name: Update formula
       run: |
         VERSION="${{ steps.version.outputs.version }}"
-        DARWIN_ARM64_SHA="${{ steps.checksums.outputs.darwin_arm64_sha256 }}"
-        LINUX_X86_64_SHA="${{ steps.checksums.outputs.linux_x86_64_sha256 }}"
-        
-        # Update the formula file
-        sed -i "s/version \".*\"/version \"${VERSION#v}\"/" Formula/amber-cli.rb
-        sed -i "s|releases/download/v[^/]*/|releases/download/${VERSION}/|g" Formula/amber-cli.rb
-        sed -i "s/YOUR_ARM64_SHA256_HASH_HERE/${DARWIN_ARM64_SHA}/" Formula/amber-cli.rb
-        sed -i "s/LINUX_SHA256_HASH_HERE/${LINUX_X86_64_SHA}/" Formula/amber-cli.rb
-    
+        # Strip leading 'v' for the version field inside the formula
+        CLEAN_VERSION="${VERSION#v}"
+        DARWIN_SHA="${{ steps.checksums.outputs.darwin_sha256 }}"
+        LINUX_SHA="${{ steps.checksums.outputs.linux_sha256 }}"
+        # Ensure URL version has leading 'v'
+        [[ "${VERSION}" == v* ]] || VERSION="v${VERSION}"
+
+        # Use python3 for reliable in-place multi-line editing
+        python3 - <<PYEOF
+import re, pathlib
+
+f = pathlib.Path("Formula/amber-cli.rb")
+text = f.read_text()
+
+# version
+text = re.sub(r'version "[^"]+"', f'version "{CLEAN_VERSION}"', text)
+# darwin URL
+text = re.sub(
+    r'(releases/download/)v[^/]+(/amber_cli-darwin-arm64\.tar\.gz)',
+    f'\\g<1>{VERSION}\\g<2>',
+    text
+)
+# darwin sha256
+text = re.sub(
+    r'(sha256 "[0-9a-f]{64}")(\s*\n\s*end\s*\n\s*else\s*\n\s*odie)',
+    f'sha256 "{DARWIN_SHA}"\\2',
+    text
+)
+# linux URL
+text = re.sub(
+    r'(releases/download/)v[^/]+(/amber_cli-linux-x86_64\.tar\.gz)',
+    f'\\g<1>{VERSION}\\g<2>',
+    text
+)
+# linux sha256
+text = re.sub(
+    r'(sha256 "[0-9a-f]{64}")(\s*\n\s*else\s*\n\s*odie)',
+    f'sha256 "{LINUX_SHA}"\\2',
+    text
+)
+
+f.write_text(text)
+print(f.read_text())
+PYEOF
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+        CLEAN_VERSION: ${{ steps.version.outputs.version }}
+        DARWIN_SHA: ${{ steps.checksums.outputs.darwin_sha256 }}
+        LINUX_SHA: ${{ steps.checksums.outputs.linux_sha256 }}
+
     - name: Commit and push changes
       run: |
         VERSION="${{ steps.version.outputs.version }}"
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action"
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        git config --local user.name "github-actions[bot]"
         git add Formula/amber-cli.rb
         git commit -m "Update amber-cli to ${VERSION}"
         git push
-    
-    - name: Create pull request
-      if: github.event_name == 'workflow_dispatch'
-      uses: peter-evans/create-pull-request@v5
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
-        commit-message: Update amber-cli to ${{ steps.version.outputs.version }}
-        title: Update amber-cli to ${{ steps.version.outputs.version }}
-        body: |
-          Automated update of amber-cli formula to version ${{ steps.version.outputs.version }}
-          
-          - Updated version to ${{ steps.version.outputs.version }}
-          - Updated download URLs
-          - Updated SHA256 checksums for ARM64 macOS and x86_64 Linux
-          
-          **Platform Support:**
-          - macOS: Apple Silicon (ARM64) only
-          - Linux: x86_64
-        branch: update-${{ steps.version.outputs.version }}
-        delete-branch: true
