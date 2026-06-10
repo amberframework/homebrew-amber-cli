@@ -1,59 +1,33 @@
 class AmberCli < Formula
-  desc "Command-line tool for managing Crystal web applications built with Amber Framework"
+  desc "Standalone CLI for the Amber web framework (Crystal) — project generators, dev workflow, and an LSP server"
   homepage "https://amberframework.org"
-  url "https://github.com/crimsonknight/amber_cli/releases/download/v0.1.0/amber-cli-darwin-arm64.tar.gz"
-  sha256 "YOUR_ARM64_SHA256_HASH_HERE"
   license "MIT"
-  version "0.1.0"
+  version "2.0.0"
 
-  # Only support Apple Silicon Macs
-  depends_on arch: :arm64
-  depends_on :macos
+  on_macos do
+    if Hardware::CPU.arm?
+      url "https://github.com/amberframework/amber_cli/releases/download/v2.0.0/amber_cli-darwin-arm64.tar.gz"
+      sha256 "56a79eb91ecdb7945e2c4206fee936bc97aba91b98b313a31fbc98fc9840a147"
+    else
+      odie "Amber CLI does not provide a pre-built binary for Intel Macs. Build from source: https://github.com/amberframework/amber_cli"
+    end
+  end
 
   on_linux do
     if Hardware::CPU.intel?
-      url "https://github.com/crimsonknight/amber_cli/releases/download/v0.1.0/amber-cli-linux-x86_64.tar.gz"
-      sha256 "LINUX_SHA256_HASH_HERE"
+      url "https://github.com/amberframework/amber_cli/releases/download/v2.0.0/amber_cli-linux-x86_64.tar.gz"
+      sha256 "e49bfe355f89f588c270ca2b8edfc9604229bfee6fda896392cf354c7f585e10"
     else
-      odie "This formula only supports x86_64 Linux and ARM64 macOS"
+      odie "Amber CLI does not provide a pre-built binary for this Linux architecture. Build from source: https://github.com/amberframework/amber_cli"
     end
   end
 
   def install
     bin.install "amber"
-    
-    # Install shell completions if they exist
-    if File.exist?("completions/amber.bash")
-      bash_completion.install "completions/amber.bash"
-    end
-    
-    if File.exist?("completions/amber.zsh")
-      zsh_completion.install "completions/amber.zsh"
-    end
-    
-    if File.exist?("completions/amber.fish")
-      fish_completion.install "completions/amber.fish"
-    end
+    bin.install "amber-lsp"
   end
 
   test do
-    # Test that the binary runs and shows version
-    system "#{bin}/amber", "--version"
-    
-    # Test that help command works
-    system "#{bin}/amber", "--help"
-  end
-
-  def caveats
-    on_intel do
-      <<~EOS
-        This formula only supports Apple Silicon Macs (M-series chips).
-        
-        For Intel Macs, you can:
-        1. Use Rosetta 2 (may have performance impact)
-        2. Install from source: brew install --build-from-source amber-cli
-        3. Use the manual installation method from the project README
-      EOS
-    end
+    assert_match version.to_s, shell_output("#{bin}/amber --version")
   end
 end
