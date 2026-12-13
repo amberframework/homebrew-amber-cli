@@ -1,128 +1,71 @@
 name: Update Homebrew Formula
 
-permissions: {}
-
 on:
   repository_dispatch:
     types: [release-published]
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to update to (e.g., v2.0.1)'
+        description: Release version
         required: true
         type: string
+  pull_request:
+    paths:
+      - .github/workflows/update-formula.yml
+      - .github/*formula.rb
+      - Formula/amber-cli.rb
+
+permissions: {}
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: ruby .github/test_formula.rb
+
   update-formula:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Set version
-      id: version
-      run: |
-        if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-          echo "version=${{ github.event.client_payload.version }}" >> $GITHUB_OUTPUT
-        else
-          echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-        fi
-
-    - name: Download and validate checksums
-      id: checksums
-      run: |
-        VERSION="${{ steps.version.outputs.version }}"
-        # Normalise: ensure version has leading 'v' for the download URL
-        [[ "${VERSION}" == v* ]] || VERSION="v${VERSION}"
-        BASE_URL="https://github.com/amberframework/amber_cli/releases/download/${VERSION}"
-
-        # -f makes curl exit non-zero on HTTP 4xx/5xx — prevents capturing "Not Found"
-        curl -fsSL "${BASE_URL}/amber_cli-darwin-arm64.tar.gz.sha256" -o darwin.sha256 || {
-          echo "ERROR: failed to download darwin sha256 for ${VERSION}" >&2; exit 1
-        }
-        curl -fsSL "${BASE_URL}/amber_cli-linux-x86_64.tar.gz.sha256" -o linux.sha256 || {
-          echo "ERROR: failed to download linux sha256 for ${VERSION}" >&2; exit 1
-        }
-
-        DARWIN_SHA="$(cut -d' ' -f1 < darwin.sha256)"
-        LINUX_SHA="$(cut -d' ' -f1 < linux.sha256)"
-
-        # Validate: must be exactly 64 lowercase hex characters
-        if ! echo "${DARWIN_SHA}" | grep -qE '^[0-9a-f]{64}$'; then
-          echo "ERROR: darwin sha256 is not a valid 64-char hex string: '${DARWIN_SHA}'" >&2
-          exit 1
-        fi
-        if ! echo "${LINUX_SHA}" | grep -qE '^[0-9a-f]{64}$'; then
-          echo "ERROR: linux sha256 is not a valid 64-char hex string: '${LINUX_SHA}'" >&2
-          exit 1
-        fi
-
-        echo "darwin_sha256=${DARWIN_SHA}" >> $GITHUB_OUTPUT
-        echo "linux_sha256=${LINUX_SHA}" >> $GITHUB_OUTPUT
-
-    - name: Update formula
-      run: |
-        VERSION="${{ steps.version.outputs.version }}"
-        # Strip leading 'v' for the version field inside the formula
-        CLEAN_VERSION="${VERSION#v}"
-        DARWIN_SHA="${{ steps.checksums.outputs.darwin_sha256 }}"
-        LINUX_SHA="${{ steps.checksums.outputs.linux_sha256 }}"
-        # Ensure URL version has leading 'v'
-        [[ "${VERSION}" == v* ]] || VERSION="v${VERSION}"
-
-        # Use python3 for reliable in-place multi-line editing
-        python3 - <<PYEOF
-        import re, pathlib
-
-        f = pathlib.Path("Formula/amber-cli.rb")
-        text = f.read_text()
-
-        # version
-        text = re.sub(r'version "[^"]+"', f'version "{CLEAN_VERSION}"', text)
-        # darwin URL
-        text = re.sub(
-            r'(releases/download/)v[^/]+(/amber_cli-darwin-arm64\.tar\.gz)',
-            f'\\g<1>{VERSION}\\g<2>',
-            text
-        )
-        # darwin sha256
-        text = re.sub(
-            r'(sha256 "[0-9a-f]{64}")(\s*\n\s*end\s*\n\s*else\s*\n\s*odie)',
-            f'sha256 "{DARWIN_SHA}"\\2',
-            text
-        )
-        # linux URL
-        text = re.sub(
-            r'(releases/download/)v[^/]+(/amber_cli-linux-x86_64\.tar\.gz)',
-            f'\\g<1>{VERSION}\\g<2>',
-            text
-        )
-        # linux sha256
-        text = re.sub(
-            r'(sha256 "[0-9a-f]{64}")(\s*\n\s*else\s*\n\s*odie)',
-            f'sha256 "{LINUX_SHA}"\\2',
-            text
-        )
-
-        f.write_text(text)
-        print(f.read_text())
-        PYEOF
-      env:
-        VERSION: ${{ steps.version.outputs.version }}
-        CLEAN_VERSION: ${{ steps.version.outputs.version }}
-        DARWIN_SHA: ${{ steps.checksums.outputs.darwin_sha256 }}
-        LINUX_SHA: ${{ steps.checksums.outputs.linux_sha256 }}
-
-    - name: Commit and push changes
-      run: |
-        VERSION="${{ steps.version.outputs.version }}"
-        git config --local user.email "github-actions[bot]@users.noreply.github.com"
-        git config --local user.name "github-actions[bot]"
-        git add Formula/amber-cli.rb
-        git commit -m "Update amber-cli to ${VERSION}"
-        git push
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify both archives and update the formula
+        env:
+          REQUESTED_VERSION: ${{ inputs.version || github.event.client_payload.version }}
+        run: |
+          set -euo pipefail
+          VERSION="$(ruby -r ./.github/update_formula -e 'print FormulaUpdate.version(ENV.fetch("REQUESTED_VERSION"))')"
+          export VERSION
+          base="https://github.com/amberframework/amber_cli/releases/download/v$VERSION"
+          verify_archive() {
+            local archive="amber_cli-$1.tar.gz" expected actual
+            curl -fsSL "$base/$archive.sha256" -o "$archive.sha256" || return 1
+            expected="$(awk 'NR==1 {print $1}' "$archive.sha256")" || return 1
+            [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || return 1
+            curl -fsSL "$base/$archive" -o "$archive" || return 1
+            actual="$(sha256sum "$archive" | cut -d' ' -f1)" || return 1
+            [[ "$expected" == "$actual" ]] || return 1
+            printf '%s' "$actual"
+          }
+          DARWIN_SHA="$(verify_archive darwin-arm64)"
+          LINUX_SHA="$(verify_archive linux-x86_64)"
+          export DARWIN_SHA LINUX_SHA
+          ruby .github/update_formula.rb
+          ruby -c Formula/amber-cli.rb
+          git diff --quiet -- Formula/amber-cli.rb && exit 0
+          branch="formula/amber-cli-$VERSION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git config user.name AgentC
+          git config user.email agent_c@agentc.consulting
+          git config push.autoSetupRemote true
+          git add Formula/amber-cli.rb
+          git commit -m "Update Amber CLI to $VERSION"
+          git push
+          echo "[Review the formula update]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"
