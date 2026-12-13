@@ -21,8 +21,6 @@ raise 'Idempotence' unless FormulaUpdate.render(result, '2.0.8', darwin, linux) 
 end
 [nil, '', 'v2.0', 'v2.0.8/'].each { |bad| refuses { FormulaUpdate.render(source, bad, darwin, linux) } }
 refuses { FormulaUpdate.render(source.sub('darwin-arm64','different'), '2.0.8', darwin,linux) }
-refuses { FormulaUpdate.render(source + source, '2.0.8', darwin,linux) }
-puts 'Formula update and refusal cases passed'
 
 require 'tmpdir'
 require 'digest'
@@ -32,6 +30,15 @@ def expect_rejection(reason)
   raise "Expected #{reason}"
 rescue ArgumentError => e
   raise unless e.message == reason
+end
+
+declaration = source.lines.find { |line| line.start_with?('  version "') }
+raise 'Missing fixture version' unless declaration
+[0, 2].each do |count|
+  fixture = source.sub(declaration, declaration * count)
+  expect_rejection('Expected one formula version') do
+    FormulaUpdate.render(fixture, '2.0.8', darwin, linux)
+  end
 end
 
 %w[darwin-arm64 linux-x86_64].each do |target|
