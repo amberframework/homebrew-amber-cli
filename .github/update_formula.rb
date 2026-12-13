@@ -1,5 +1,27 @@
 # frozen_string_literal: true
+require 'digest'
+
 module FormulaUpdate
+  def self.verified_digest(archive)
+    checksum = "#{archive}.sha256"
+    raise ArgumentError, "#{archive}: missing checksum" unless File.file?(checksum)
+    raise ArgumentError, "#{archive}: missing archive" unless File.file?(archive)
+    expected = File.binread(checksum, 512)
+    pattern = /\A([0-9a-f]{64})(?: [ *]#{Regexp.escape(archive)})?\r?\n?\z/
+    match = pattern.match(expected)
+    raise ArgumentError, "#{archive}: malformed checksum" unless match && File.size(checksum) == expected.bytesize
+    actual = Digest::SHA256.file(archive).hexdigest
+    raise ArgumentError, "#{archive}: checksum mismatch" unless actual == match[1]
+    actual
+  end
+
+  def self.update(file, tag)
+    darwin = verified_digest('amber_cli-darwin-arm64.tar.gz')
+    linux = verified_digest('amber_cli-linux-x86_64.tar.gz')
+    updated = render(File.read(file), tag, darwin, linux)
+    File.write(file, updated)
+  end
+
   def self.version(value)
     raise ArgumentError, 'Expected a three-part version' unless value.is_a?(String) && value.match?(/\Av?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z/)
     value.sub(/\Av/,'')
@@ -25,7 +47,5 @@ module FormulaUpdate
 end
 
 if $PROGRAM_NAME == __FILE__
-  file = 'Formula/amber-cli.rb'
-  updated = FormulaUpdate.render(File.read(file), ENV.fetch('VERSION'), ENV.fetch('DARWIN_SHA'), ENV.fetch('LINUX_SHA'))
-  File.write(file,updated)
+  FormulaUpdate.update('Formula/amber-cli.rb', ENV.fetch('VERSION'))
 end
