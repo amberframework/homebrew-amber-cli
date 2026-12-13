@@ -51,13 +51,4 @@ jobs:
           done
           ruby .github/update_formula.rb
           ruby -c Formula/amber-cli.rb
-          git diff --quiet -- Formula/amber-cli.rb && exit 0
-          branch="formula/amber-cli-$VERSION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          git switch -c "$branch"
-          git config user.name AgentC
-          git config user.email agent_c@agentc.consulting
-          git config push.autoSetupRemote true
-          git add Formula/amber-cli.rb
-          git commit -m "Update Amber CLI to $VERSION"
-          git push
-          echo "[Review the formula update]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"
+          ruby -r ./.github/update_formula -e 'FormulaUpdate.publish(ENV.fetch("VERSION"), ENV)'

@@ -22,6 +22,31 @@ module FormulaUpdate
     File.write(file, updated)
   end
 
+  def self.publish(tag, env)
+    file = 'Formula/amber-cli.rb'
+    number = version(tag)
+    return if system('git', 'diff', '--quiet', '--', file)
+    raise 'Cannot compare formula' unless $?.exitstatus == 1
+    run = Integer(env.fetch('GITHUB_RUN_ID'), 10)
+    attempt = Integer(env.fetch('GITHUB_RUN_ATTEMPT'), 10)
+    branch = "formula/amber-cli-#{number}-#{run}-#{attempt}"
+    link = "#{env.fetch('GITHUB_SERVER_URL')}/#{env.fetch('GITHUB_REPOSITORY')}/compare/#{branch}?expand=1"
+    summary = env.fetch('GITHUB_STEP_SUMMARY')
+    commands = [
+      ['switch', '-c', branch],
+      ['config', 'user.name', 'AgentC'],
+      ['config', 'user.email', 'agent_c@agentc.consulting'],
+      ['config', 'push.autoSetupRemote', 'true'],
+      ['add', '--', file],
+      ['commit', '-m', "Update Amber CLI to #{number}", '--', file],
+      ['push']
+    ]
+    commands.each do |args|
+      raise "Git #{args.first} failed" unless system('git', *args)
+    end
+    File.open(summary, 'a') { |io| io.puts "[Review the formula update](#{link})" }
+  end
+
   def self.version(value)
     raise ArgumentError, 'Expected a three-part version' unless value.is_a?(String) && value.match?(/\Av?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\z/)
     value.sub(/\Av/,'')

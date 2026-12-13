@@ -86,3 +86,47 @@ Dir.mktmpdir do |dir|
   end
 end
 puts 'Verified both platform archives and independent platform boundaries'
+
+require 'open3'
+require 'fileutils'
+def git(*args)
+  value, status = Open3.capture2e('git', *args)
+  abort value unless status.success?
+  value.strip
+end
+
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    git('init', '--bare', 'origin.git')
+    git('init', '-b', 'main', 'tap')
+    Dir.chdir('tap') do
+      git('remote', 'add', 'origin', File.join(dir, 'origin.git'))
+      git('config', 'user.name', 'AgentC')
+      git('config', 'user.email', 'agent_c@agentc.consulting')
+      git('config', 'push.autoSetupRemote', 'true')
+      FileUtils.mkdir_p('Formula')
+      file = 'Formula/amber-cli.rb'
+      File.write(file, source)
+      git('add', file)
+      git('commit', '-m', 'Initial formula')
+      git('push')
+      base = git('rev-parse', 'HEAD')
+      env = {'GITHUB_RUN_ID'=>'43','GITHUB_RUN_ATTEMPT'=>'1','GITHUB_SERVER_URL'=>'https://github.com',
+             'GITHUB_REPOSITORY'=>'example/tap','GITHUB_STEP_SUMMARY'=>'summary'}
+      FormulaUpdate.publish('2.0.8', env)
+      raise 'Unexpected publication' unless git('ls-remote','--heads','origin').lines.length == 1 && !File.exist?('summary')
+      File.write('unrelated', 'leave this file alone')
+      File.write(file, result)
+      FormulaUpdate.publish('2.0.8', env)
+      branch = 'formula/amber-cli-2.0.8-43-1'
+      raise 'Wrong branch' unless git('branch','--show-current') == branch
+      raise 'Changed main' unless git('ls-remote','origin','refs/heads/main').split.first == base
+      tip = git('ls-remote','origin',"refs/heads/#{branch}").split.first
+      raise 'Unexpected pushed commit' unless tip == git('rev-parse','HEAD') && git('rev-parse','HEAD^') == base
+      raise 'Extra files' unless git('diff','--name-only',base,tip) == file
+      raise 'Wrong formula' unless git('show',"#{tip}:#{file}") == result.strip
+      raise 'Wrong link' unless File.read('summary').include?("https://github.com/example/tap/compare/#{branch}?expand=1")
+    end
+  end
+end
+puts 'Unchanged and changed formula publication passed'
