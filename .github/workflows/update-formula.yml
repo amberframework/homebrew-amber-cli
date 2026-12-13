@@ -1,7 +1,6 @@
 name: Update Homebrew Formula
 
-permissions:
-  contents: write
+permissions: {}
 
 on:
   repository_dispatch:
@@ -15,11 +14,13 @@ on:
 
 jobs:
   update-formula:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -76,41 +77,41 @@ jobs:
 
         # Use python3 for reliable in-place multi-line editing
         python3 - <<PYEOF
-import re, pathlib
+        import re, pathlib
 
-f = pathlib.Path("Formula/amber-cli.rb")
-text = f.read_text()
+        f = pathlib.Path("Formula/amber-cli.rb")
+        text = f.read_text()
 
-# version
-text = re.sub(r'version "[^"]+"', f'version "{CLEAN_VERSION}"', text)
-# darwin URL
-text = re.sub(
-    r'(releases/download/)v[^/]+(/amber_cli-darwin-arm64\.tar\.gz)',
-    f'\\g<1>{VERSION}\\g<2>',
-    text
-)
-# darwin sha256
-text = re.sub(
-    r'(sha256 "[0-9a-f]{64}")(\s*\n\s*end\s*\n\s*else\s*\n\s*odie)',
-    f'sha256 "{DARWIN_SHA}"\\2',
-    text
-)
-# linux URL
-text = re.sub(
-    r'(releases/download/)v[^/]+(/amber_cli-linux-x86_64\.tar\.gz)',
-    f'\\g<1>{VERSION}\\g<2>',
-    text
-)
-# linux sha256
-text = re.sub(
-    r'(sha256 "[0-9a-f]{64}")(\s*\n\s*else\s*\n\s*odie)',
-    f'sha256 "{LINUX_SHA}"\\2',
-    text
-)
+        # version
+        text = re.sub(r'version "[^"]+"', f'version "{CLEAN_VERSION}"', text)
+        # darwin URL
+        text = re.sub(
+            r'(releases/download/)v[^/]+(/amber_cli-darwin-arm64\.tar\.gz)',
+            f'\\g<1>{VERSION}\\g<2>',
+            text
+        )
+        # darwin sha256
+        text = re.sub(
+            r'(sha256 "[0-9a-f]{64}")(\s*\n\s*end\s*\n\s*else\s*\n\s*odie)',
+            f'sha256 "{DARWIN_SHA}"\\2',
+            text
+        )
+        # linux URL
+        text = re.sub(
+            r'(releases/download/)v[^/]+(/amber_cli-linux-x86_64\.tar\.gz)',
+            f'\\g<1>{VERSION}\\g<2>',
+            text
+        )
+        # linux sha256
+        text = re.sub(
+            r'(sha256 "[0-9a-f]{64}")(\s*\n\s*else\s*\n\s*odie)',
+            f'sha256 "{LINUX_SHA}"\\2',
+            text
+        )
 
-f.write_text(text)
-print(f.read_text())
-PYEOF
+        f.write_text(text)
+        print(f.read_text())
+        PYEOF
       env:
         VERSION: ${{ steps.version.outputs.version }}
         CLEAN_VERSION: ${{ steps.version.outputs.version }}
