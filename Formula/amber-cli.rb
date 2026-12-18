@@ -9,7 +9,7 @@ class AmberCli < Formula
       url "https://github.com/amberframework/amber_cli/releases/download/v2.0.1/amber_cli-darwin-arm64.tar.gz"
       sha256 "435a330e3b2f9ad987740ef01be04445b823757fe83fb3a2620f836acbf6fce7"
     else
-      odie "Amber CLI does not provide a pre-built binary for Intel Macs. Build from source: https://github.com/amberframework/amber_cli"
+      odie "Amber CLI supports macOS on Apple Silicon only; Intel Macs are not supported."
     end
   end
 

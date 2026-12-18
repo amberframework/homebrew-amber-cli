@@ -62,7 +62,7 @@ brew upgrade amber-cli
 
 The formula is located at `Formula/amber-cli.rb` and supports:
 
-- macOS (Intel and Apple Silicon)
+- macOS on Apple Silicon (Intel Macs are not supported)
 - Linux (x86_64)
 
 ## Contributing
